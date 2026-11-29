@@ -63,8 +63,10 @@ Cada pasta tem um `LEIA-ME.md` com as regras dela (menos as que começam com pon
 - `testes/test_agregador.py` — testes do agregador, com uma lista de chamados fictícia.
 - `src/montar_site.py` — montador do site (issue #16): lê as saídas do agregador e grava o mapa, a página de método e as tabelas para baixar numa pasta que abre no computador.
 - `testes/test_montar_site.py` — testes do montador do site, com os chamados fictícios do agregador.
-- `src/coleta.py` — coleta (issue #15): soma no BigQuery os chamados por rua e por quadrado de 100 m e grava os arquivos do agregador, mais o desenho das ruas (`ruas.geojson`). Desde a issue #26, só soma os chamados de problema público e diz no resumo quantos ficaram fora por grupo.
+- `src/coleta.py` — coleta (issue #15): soma no BigQuery os chamados por rua e por quadrado de 100 m e grava os arquivos do agregador, mais o desenho das ruas (`ruas.geojson`). Desde a issue #26, só soma os chamados de problema público e diz no resumo quantos ficaram fora por grupo. Desde a issue #38, entra com a chave de conta de serviço da variável `GOOGLE_CHAVE_COLETA`, se houver.
 - `testes/test_coleta.py` — testes da coleta: as consultas rodam no DuckDB, com dados fictícios, e a conta de metros é conferida contra o pyproj.
+- `src/versao_de_dados.py` — versão de dados (issue #38): monta o `coleta.zip` (só o que o site lê, mais a pasta `filtros/`) e escolhe o nome `dados-AAAA-MM-DD` pelo dia em São Paulo.
+- `testes/test_versao_de_dados.py` — testes do `coleta.zip`, do nome da versão de dados e da rotina Coleta dos dados (`coleta.yml`).
 - `_referencias/20261106_classificacao_subtipos/grupos_subtipos_1746.csv` — lista de classificação (`grupo;tipo;subtipo;motivo`): cada par tipo/subtipo do 1746 num grupo; só o `publico` entra no mapa (issue #26).
 - `_referencias/20261106_classificacao_subtipos/LEIA-ME.md` — de onde veio a lista de classificação, os grupos e como ela muda.
 - `docs/glossario.md` — os nomes em português para o Git e o GitHub, com o termo em inglês.
@@ -81,6 +83,7 @@ Cada pasta tem um `LEIA-ME.md` com as regras dela (menos as que começam com pon
 - `verificacoes/testes/test_verificacoes.py` — um caso que passa e casos que falham para cada verificação.
 - `.github/workflows/ci.yml` — CI: documentos de IA e código, a cada pull request e na `main`.
 - `.github/workflows/publicar.yml` — Publicar versão (release): a pedido do responsável, confere a conferência automática, cria a versão, move a versão em uso (`prod`) e chama a entrega automática; também volta para uma versão anterior.
+- `.github/workflows/coleta.yml` — Coleta dos dados (issue #38): a pedido do responsável e toda segunda às 03:17 de São Paulo, roda a coleta no BigQuery com a chave do environment `coleta`, monta o `coleta.zip` e cria a versão de dados. Não publica o site.
 - `.github/workflows/deploy.yml` — entrega automática: baixa os dados agregados da versão de dados mais recente (`dados-AAAA-MM-DD`, anexo `coleta.zip`), monta o site e publica no GitHub Pages (issue #22).
 - `.github/workflows/dependencias.yml` — revisão de dependências a cada pull request: barra vulnerabilidade alta ou crítica e licença incompatível com a MIT.
 - `.github/workflows/issue_fechada.yml` — quando uma issue fecha, tira `em andamento` e `aguardando responsável`.

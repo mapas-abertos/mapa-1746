@@ -46,6 +46,11 @@ Antes de rodar, a coleta faz uma simulação (dry run), mostra quantos GB vai le
 se passar do limite. O login é o Google do responsável, pelo navegador: nenhuma senha
 nem chave fica no código ou em arquivo do projeto.
 
+No Actions (issue #38), não há navegador: a coleta entra com a chave de uma conta de serviço,
+lida da variável de ambiente GOOGLE_CHAVE_COLETA (o segredo do environment coleta). Com a
+variável preenchida, ela vale; sem ela, o login é o do navegador, como antes. A chave nunca
+aparece numa mensagem.
+
 Uso, a partir da raiz do repositório:
 
     .venv/Scripts/python src/coleta.py --projeto ID_DO_PROJETO
@@ -63,6 +68,7 @@ import csv
 import io
 import json
 import math
+import os
 import sys
 from array import array
 from collections.abc import Callable
@@ -74,6 +80,7 @@ import pydata_google_auth
 from google.api_core import exceptions as erros_do_google
 from google.auth import exceptions as erros_do_login
 from google.cloud import bigquery
+from google.oauth2 import service_account
 
 from agregador import (
     CABECALHO_QUADRADOS,
@@ -904,13 +911,48 @@ def gravar_filtros(pasta, quadrados, resultados, avisar=print):
 # ---- Login --------------------------------------------------------------------------
 
 
-def abrir_cliente(projeto):
-    """Abre o BigQuery com o login Google do responsável (OAuth, pelo navegador).
+# A variável de ambiente com a chave da conta de serviço (no Actions, o segredo do
+# environment coleta). Ver docs/segredos_no_github.md.
+VARIAVEL_DA_CHAVE = "GOOGLE_CHAVE_COLETA"
 
-    Na primeira vez, o navegador pede o login e a permissão; depois, o login fica guardado
-    no perfil do usuário no computador, fora do projeto. Nenhuma chave fica em arquivo.
+
+class ChaveInvalida(ValueError):
+    """A chave em GOOGLE_CHAVE_COLETA não serve. A mensagem nunca traz a chave."""
+
+    def __init__(self):
+        super().__init__(
+            f"a chave em {VARIAVEL_DA_CHAVE} não é uma chave de conta de serviço válida. "
+            "O que fazer: gere uma chave nova (JSON) e troque o segredo no environment coleta."
+        )
+
+
+def _credenciais_da_conta_de_servico(texto):
+    """Lê a chave (o JSON da conta de serviço) e devolve a credencial, ou ChaveInvalida.
+
+    O erro original fica de fora (from None): ele pode trazer um pedaço da chave.
     """
-    credenciais = pydata_google_auth.get_user_credentials(ESCOPOS, use_local_webserver=True)
+    try:
+        info = json.loads(texto)
+        if not isinstance(info, dict) or info.get("type") != "service_account":
+            raise ValueError
+        return service_account.Credentials.from_service_account_info(info, scopes=ESCOPOS)
+    except Exception:
+        raise ChaveInvalida() from None
+
+
+def abrir_cliente(projeto):
+    """Abre o BigQuery com a chave da conta de serviço ou com o login Google do responsável.
+
+    Com a variável GOOGLE_CHAVE_COLETA preenchida (no Actions), usa a chave dela, sem
+    navegador. Sem ela, usa o login do responsável (OAuth, pelo navegador): na primeira vez,
+    o navegador pede o login e a permissão; depois, o login fica guardado no perfil do
+    usuário no computador, fora do projeto. Nenhuma chave fica em arquivo.
+    """
+    chave = os.environ.get(VARIAVEL_DA_CHAVE, "").strip()
+    if chave:
+        credenciais = _credenciais_da_conta_de_servico(chave)
+    else:
+        credenciais = pydata_google_auth.get_user_credentials(ESCOPOS, use_local_webserver=True)
     return bigquery.Client(project=projeto, credentials=credenciais)
 
 
@@ -1002,6 +1044,9 @@ def main(argv=None, *, abrir=None, dialeto=BIGQUERY):
         return 1
     try:
         cliente = (abrir or abrir_cliente)(opcoes.projeto)
+    except ChaveInvalida as erro:
+        print(f"ERRO: {erro}", file=sys.stderr)
+        return 1
     except (erros_do_login.GoogleAuthError, pydata_google_auth.exceptions.PyDataCredentialsError):
         print(
             "ERRO: não consegui entrar com o login Google. "
