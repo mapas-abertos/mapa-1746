@@ -717,8 +717,10 @@ def test_sem_saida_grava_na_pasta_padrao(tmp_path, monkeypatch):
 
 
 def test_codigo_nao_tem_chave_nem_arquivo_de_credencial():
+    # Desde a issue #38, a coleta aceita a chave de uma conta de serviço, mas só lida da
+    # variável GOOGLE_CHAVE_COLETA: nenhuma chave nem arquivo de credencial no código.
     fonte = (RAIZ / "src" / "coleta.py").read_text(encoding="utf-8").lower()
-    for proibido in ("service_account", "private_key", "google_application_credentials",
+    for proibido in ("private_key", "google_application_credentials", "from_service_account_file",
                      "keyfile", "client_secret", "credentials.json", "token.json"):
         assert proibido not in fonte, f"o código cita {proibido}"
     # O único .json da coleta é o das fatias dos filtros (issue #31), num lugar só.
@@ -727,6 +729,7 @@ def test_codigo_nao_tem_chave_nem_arquivo_de_credencial():
 
 
 def test_login_e_o_do_responsavel_pelo_navegador(monkeypatch):
+    monkeypatch.delenv("GOOGLE_CHAVE_COLETA", raising=False)
     chamadas = {}
 
     def login(escopos, **opcoes):
@@ -1301,3 +1304,202 @@ def test_resumo_cruza_o_prazo_com_a_situacao(tmp_path):
         "  No prazo / Encerrado: 5",
         "  No prazo / Não Encerrado: 5",
     ]
+
+
+# ---- Chave de conta de serviço, para a coleta no Actions (issue #38) ------------------
+
+ERRO_DA_CHAVE = (
+    "ERRO: a chave em GOOGLE_CHAVE_COLETA não é uma chave de conta de serviço válida. "
+    "O que fazer: gere uma chave nova (JSON) e troque o segredo no environment coleta."
+)
+EMAIL_FICTICIO = "coleta@projeto-ficticio.iam.gserviceaccount.com"
+
+
+def chave_ficticia(**trocas):
+    """Uma chave de conta de serviço inventada, gerada na hora (nada fica no repositório)."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    privada = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = privada.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    info = {
+        "type": "service_account",
+        "project_id": "projeto-ficticio",
+        "private_key_id": "id-ficticio-da-chave",
+        "private_key": pem,
+        "client_email": EMAIL_FICTICIO,
+        "client_id": "123",
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    info.update(trocas)
+    return info
+
+
+def pedacos_da_chave(info):
+    """Trechos da chave que nunca podem aparecer numa mensagem ou no log."""
+    linhas = [linha for linha in info.get("private_key", "").splitlines()
+              if linha and not linha.startswith("-----")]
+    return [*linhas, info.get("private_key_id", ""), info.get("client_email", "")]
+
+
+class ClienteDeVerdadeFalso:
+    """Guarda com que projeto e credencial o BigQuery foi aberto."""
+
+    abertos = []
+
+    def __init__(self, project, credentials):
+        ClienteDeVerdadeFalso.abertos.append((project, credentials))
+
+
+def sem_navegador(*argumentos, **opcoes):
+    raise AssertionError("não devia abrir o navegador")
+
+
+def test_com_a_chave_na_variavel_abre_o_bigquery_sem_o_navegador(monkeypatch):
+    from google.oauth2 import service_account
+
+    info = chave_ficticia()
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", json.dumps(info))
+    monkeypatch.setattr(coleta.pydata_google_auth, "get_user_credentials", sem_navegador)
+    ClienteDeVerdadeFalso.abertos = []
+    monkeypatch.setattr(coleta.bigquery, "Client", ClienteDeVerdadeFalso)
+    coleta.abrir_cliente("projeto-de-teste")
+    ((projeto, credencial),) = ClienteDeVerdadeFalso.abertos
+    assert projeto == "projeto-de-teste"
+    assert isinstance(credencial, service_account.Credentials)
+    assert credencial.service_account_email == EMAIL_FICTICIO
+    assert "https://www.googleapis.com/auth/bigquery" in credencial.scopes
+
+
+def test_sem_a_variavel_continua_com_o_login_pelo_navegador(monkeypatch):
+    monkeypatch.delenv("GOOGLE_CHAVE_COLETA", raising=False)
+    chamadas = []
+    monkeypatch.setattr(coleta.pydata_google_auth, "get_user_credentials",
+                        lambda escopos, **opcoes: chamadas.append(escopos) or "login")
+    ClienteDeVerdadeFalso.abertos = []
+    monkeypatch.setattr(coleta.bigquery, "Client", ClienteDeVerdadeFalso)
+    coleta.abrir_cliente("p")
+    assert chamadas and ClienteDeVerdadeFalso.abertos == [("p", "login")]
+
+
+def _chaves_malformadas():
+    boa = chave_ficticia()
+    return {
+        "não é JSON": "isto não é uma chave",
+        "JSON pela metade": json.dumps(boa)[:200],
+        "lista": json.dumps([boa]),
+        "login de usuário": json.dumps({"type": "authorized_user", "client_id": "1",
+                                        "client_secret": "x", "refresh_token": "y"}),
+        "sem o e-mail": json.dumps({k: v for k, v in boa.items() if k != "client_email"}),
+        "chave privada estragada": json.dumps(
+            {**boa, "private_key": boa["private_key"].replace("A", "!")}),
+    }
+
+
+@pytest.mark.parametrize("caso", list(_chaves_malformadas()))
+def test_chave_malformada_para_com_a_mensagem_e_nao_grava_nada(caso, tmp_path, monkeypatch, capsys):
+    texto = _chaves_malformadas()[caso]
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", texto)
+    monkeypatch.setattr(coleta.pydata_google_auth, "get_user_credentials", sem_navegador)
+    monkeypatch.setattr(coleta.bigquery, "Client", ClienteDeVerdadeFalso)
+    saida = tmp_path / "s"
+    codigo = main(["--projeto", "p", "--saida", str(saida)], dialeto=DUCKDB)
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert capturado.err.strip() == ERRO_DA_CHAVE
+    assert capturado.out == ""
+    assert not saida.exists()
+    for pedaco in [texto[:40], texto[-40:]]:
+        assert pedaco.strip() not in capturado.err
+
+
+def test_mensagem_da_chave_malformada_nunca_mostra_a_chave(tmp_path, monkeypatch, capsys):
+    info = chave_ficticia(type="authorized_user")
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", json.dumps(info))
+    monkeypatch.setattr(coleta.bigquery, "Client", ClienteDeVerdadeFalso)
+    main(["--projeto", "p", "--saida", str(tmp_path / "s")], dialeto=DUCKDB)
+    capturado = capsys.readouterr()
+    for pedaco in pedacos_da_chave(info):
+        assert pedaco not in capturado.err + capturado.out
+
+
+def test_log_da_coleta_com_a_chave_mostra_so_o_resumo(tmp_path, monkeypatch, capsys):
+    info = chave_ficticia()
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", json.dumps(info))
+    monkeypatch.setattr(coleta.pydata_google_auth, "get_user_credentials", sem_navegador)
+    cliente = ClienteFalso(montar_base(LISTA_EXEMPLO))
+    monkeypatch.setattr(coleta.bigquery, "Client", lambda project, credentials: cliente)
+    saida = tmp_path / "s"
+    codigo = main(["--projeto", "p", "--saida", str(saida)], dialeto=DUCKDB)
+    capturado = capsys.readouterr()
+    log = capturado.out + capturado.err
+    assert codigo == 0
+    # Nem a chave...
+    for pedaco in pedacos_da_chave(info):
+        assert pedaco not in log
+    # ...nem chamado individual, nem coordenada: só o que já está no resumo.txt.
+    resumo = (saida / "resumo.txt").read_text(encoding="utf-8")
+    for linha in log.splitlines():
+        assert (linha in resumo or linha.startswith(("Simulação:", "Rodando a consulta",
+                                                     "Gravando as fatias", "Arquivos gravados")))
+    assert not re.search(r"-?\d{2}\.\d{4,}", log), "o log tem algo com cara de coordenada"
+    for id_chamado, latitude, longitude in cliente.conexao.sql(
+        "SELECT id_chamado, latitude, longitude FROM chamado"
+    ).fetchall():
+        for proibido in [id_chamado, *(repr(v) for v in (latitude, longitude) if v)]:
+            assert not re.search(rf"(?<![\d.]){re.escape(proibido)}(?![\d])", log), proibido
+
+
+class ClienteQueRecusa:
+    """Faz de conta que o Google recusa: a chave (no login) ou a permissão (na consulta)."""
+
+    def __init__(self, erro):
+        self.erro = erro
+
+    def query(self, sql, job_config=None):
+        raise self.erro
+
+
+def test_chave_revogada_para_com_mensagem_em_portugues(tmp_path, monkeypatch, capsys):
+    from google.auth.exceptions import RefreshError
+
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", json.dumps(chave_ficticia()))
+    erro = RefreshError("invalid_grant: Invalid JWT Signature.", {"error": "invalid_grant"})
+    codigo = main(["--projeto", "p", "--saida", str(tmp_path / "s")],
+                  abrir=lambda projeto: ClienteQueRecusa(erro), dialeto=DUCKDB)
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert capturado.err.startswith("ERRO: ")
+    assert "O que fazer" in capturado.err and "environment coleta" in capturado.err
+    assert "Traceback" not in capturado.err and "invalid_grant" not in capturado.err
+    assert not (tmp_path / "s").exists()
+
+
+def test_login_do_navegador_expirado_tambem_para_com_mensagem(tmp_path, monkeypatch, capsys):
+    from google.auth.exceptions import RefreshError
+
+    monkeypatch.delenv("GOOGLE_CHAVE_COLETA", raising=False)
+    codigo = main(["--projeto", "p", "--saida", str(tmp_path / "s")],
+                  abrir=lambda projeto: ClienteQueRecusa(RefreshError("expirou")),
+                  dialeto=DUCKDB)
+    erro = capsys.readouterr().err
+    assert codigo == 1 and erro.startswith("ERRO: ") and "O que fazer" in erro
+    assert "environment coleta" not in erro
+
+
+def test_erro_de_permissao_nao_mostra_o_email_da_conta(tmp_path, monkeypatch, capsys):
+    from google.api_core.exceptions import Forbidden
+
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", json.dumps(chave_ficticia()))
+    erro = Forbidden(f"Access Denied: Project p: User does not have bigquery.jobs.create "
+                     f"permission in project p. ({EMAIL_FICTICIO})")
+    codigo = main(["--projeto", "p", "--saida", str(tmp_path / "s")],
+                  abrir=lambda projeto: ClienteQueRecusa(erro), dialeto=DUCKDB)
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert "BigQuery recusou" in capturado.err and "O que fazer" in capturado.err
+    assert EMAIL_FICTICIO not in capturado.err + capturado.out
+    assert "@" not in capturado.err
