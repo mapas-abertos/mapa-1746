@@ -1451,3 +1451,55 @@ def test_log_da_coleta_com_a_chave_mostra_so_o_resumo(tmp_path, monkeypatch, cap
     ).fetchall():
         for proibido in [id_chamado, *(repr(v) for v in (latitude, longitude) if v)]:
             assert not re.search(rf"(?<![\d.]){re.escape(proibido)}(?![\d])", log), proibido
+
+
+class ClienteQueRecusa:
+    """Faz de conta que o Google recusa: a chave (no login) ou a permissão (na consulta)."""
+
+    def __init__(self, erro):
+        self.erro = erro
+
+    def query(self, sql, job_config=None):
+        raise self.erro
+
+
+def test_chave_revogada_para_com_mensagem_em_portugues(tmp_path, monkeypatch, capsys):
+    from google.auth.exceptions import RefreshError
+
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", json.dumps(chave_ficticia()))
+    erro = RefreshError("invalid_grant: Invalid JWT Signature.", {"error": "invalid_grant"})
+    codigo = main(["--projeto", "p", "--saida", str(tmp_path / "s")],
+                  abrir=lambda projeto: ClienteQueRecusa(erro), dialeto=DUCKDB)
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert capturado.err.startswith("ERRO: ")
+    assert "O que fazer" in capturado.err and "environment coleta" in capturado.err
+    assert "Traceback" not in capturado.err and "invalid_grant" not in capturado.err
+    assert not (tmp_path / "s").exists()
+
+
+def test_login_do_navegador_expirado_tambem_para_com_mensagem(tmp_path, monkeypatch, capsys):
+    from google.auth.exceptions import RefreshError
+
+    monkeypatch.delenv("GOOGLE_CHAVE_COLETA", raising=False)
+    codigo = main(["--projeto", "p", "--saida", str(tmp_path / "s")],
+                  abrir=lambda projeto: ClienteQueRecusa(RefreshError("expirou")),
+                  dialeto=DUCKDB)
+    erro = capsys.readouterr().err
+    assert codigo == 1 and erro.startswith("ERRO: ") and "O que fazer" in erro
+    assert "environment coleta" not in erro
+
+
+def test_erro_de_permissao_nao_mostra_o_email_da_conta(tmp_path, monkeypatch, capsys):
+    from google.api_core.exceptions import Forbidden
+
+    monkeypatch.setenv("GOOGLE_CHAVE_COLETA", json.dumps(chave_ficticia()))
+    erro = Forbidden(f"Access Denied: Project p: User does not have bigquery.jobs.create "
+                     f"permission in project p. ({EMAIL_FICTICIO})")
+    codigo = main(["--projeto", "p", "--saida", str(tmp_path / "s")],
+                  abrir=lambda projeto: ClienteQueRecusa(erro), dialeto=DUCKDB)
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert "BigQuery recusou" in capturado.err and "O que fazer" in capturado.err
+    assert EMAIL_FICTICIO not in capturado.err + capturado.out
+    assert "@" not in capturado.err

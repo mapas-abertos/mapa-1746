@@ -84,7 +84,7 @@ Cada pasta tem um `LEIA-ME.md` com as regras dela (menos as que começam com pon
 - `.github/workflows/ci.yml` — CI: documentos de IA e código, a cada pull request e na `main`.
 - `.github/workflows/publicar.yml` — Publicar versão (release): a pedido do responsável, confere a conferência automática, cria a versão, move a versão em uso (`prod`) e chama a entrega automática; também volta para uma versão anterior.
 - `.github/workflows/coleta.yml` — Coleta dos dados (issue #38): a pedido do responsável e toda segunda às 03:17 de São Paulo, roda a coleta no BigQuery com a chave do environment `coleta`, monta o `coleta.zip` e cria a versão de dados. Não publica o site.
-- `.github/workflows/deploy.yml` — entrega automática: baixa os dados agregados da versão de dados mais recente (`dados-AAAA-MM-DD`, anexo `coleta.zip`), monta o site e publica no GitHub Pages (issue #22).
+- `.github/workflows/deploy.yml` — entrega automática: baixa os dados agregados da versão de dados publicada por último (`dados-AAAA-MM-DD`, anexo `coleta.zip`), monta o site e publica no GitHub Pages (issue #22).
 - `.github/workflows/dependencias.yml` — revisão de dependências a cada pull request: barra vulnerabilidade alta ou crítica e licença incompatível com a MIT.
 - `.github/workflows/issue_fechada.yml` — quando uma issue fecha, tira `em andamento` e `aguardando responsável`.
 - `.github/dependabot.yml` — pull request mensal com versão nova das actions e das bibliotecas fixadas.

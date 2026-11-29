@@ -71,7 +71,10 @@ jobs:
             echo "::error::Falta a variável GOOGLE_PROJETO no environment coleta. O que fazer: em Settings > Environments > coleta, crie a variável com o ID do projeto do Google Cloud."
             exit 1
           fi
-          python src/coleta.py --projeto "$GOOGLE_PROJETO" --saida saida
+          # Limite de 30 GB: a simulação de 06/11/2026, com 5 consultas, leu 7,0 GB, e a
+          # issue #31 passou a coleta para 10 consultas. Folga dentro do 1 TB por mês de
+          # consulta grátis do sandbox do BigQuery.
+          python src/coleta.py --projeto "$GOOGLE_PROJETO" --saida saida --limite-gb 30
 
       - name: Montar o coleta.zip
         run: python src/versao_de_dados.py zip saida coleta.zip

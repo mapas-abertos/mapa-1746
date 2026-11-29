@@ -148,10 +148,9 @@ def test_comando_nome_le_as_versoes_que_ja_existem(capsys, monkeypatch):
 
 
 def test_deploy_continua_achando_a_versao_de_dados_mais_recente():
-    """O deploy.yml pega a última dados-* pela data de criação: dados-...-29.2 vem depois."""
+    """O deploy.yml pega a última dados-* publicada: dados-...-29.2 vem depois."""
     texto = DEPLOY.read_text(encoding="utf-8")
     assert 'select(.tagName | startswith("dados-"))' in texto
-    assert "sort_by(.createdAt) | last" in texto
     assert "--pattern coleta.zip" in texto
 
 
@@ -243,3 +242,19 @@ def test_nao_publica_o_site():
     for proibido in ("uses: ./.github/workflows", "gh workflow run", "pages: write",
                      "deploy-pages"):
         assert proibido not in texto, proibido
+
+
+def test_deploy_ordena_pela_data_de_publicacao_e_nao_pela_do_commit():
+    """No GitHub, createdAt de uma versão é a data do commit marcado: duas coletas sobre a
+    mesma main empatam. A ordem tem de ser pela publicação (publishedAt), sem rascunhos."""
+    texto = DEPLOY.read_text(encoding="utf-8")
+    assert "sort_by(.createdAt)" not in texto
+    assert "sort_by(.publishedAt) | last" in texto
+    assert "select(.isDraft | not)" in texto
+
+
+def test_coleta_no_actions_tem_limite_de_gb_com_folga_e_explicado():
+    (bloco,) = [b for _, b in passos() if "python src/coleta.py" in b]
+    limite = re.search(r"--limite-gb (\d+)", bloco)
+    assert limite and int(limite.group(1)) == 30
+    assert "7,0 GB" in rotina()

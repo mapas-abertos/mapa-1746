@@ -69,6 +69,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 from array import array
 from collections.abc import Callable
@@ -916,6 +917,14 @@ def gravar_filtros(pasta, quadrados, resultados, avisar=print):
 VARIAVEL_DA_CHAVE = "GOOGLE_CHAVE_COLETA"
 
 
+# E-mail (como o da conta de serviço) numa mensagem do Google: sai do log, que é público.
+E_MAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+
+
+def _sem_email(texto):
+    return E_MAIL.sub("(conta)", str(texto))
+
+
 class ChaveInvalida(ValueError):
     """A chave em GOOGLE_CHAVE_COLETA não serve. A mensagem nunca traz a chave."""
 
@@ -1054,14 +1063,34 @@ def main(argv=None, *, abrir=None, dialeto=BIGQUERY):
             file=sys.stderr,
         )
         return 1
+    com_chave = bool(os.environ.get(VARIAVEL_DA_CHAVE, "").strip())
     try:
         resumo = coletar(cliente, saida, classificacao=classificacao,
                          limite_gb=opcoes.limite_gb, dialeto=dialeto)
+    except erros_do_login.GoogleAuthError:
+        # O login só é conferido na primeira consulta (ex.: chave apagada ou desativada).
+        if com_chave:
+            print(
+                f"ERRO: o Google recusou a chave em {VARIAVEL_DA_CHAVE} (ela pode ter sido "
+                "apagada ou desativada). O que fazer: gere uma chave nova (JSON) da conta de "
+                "serviço e troque o segredo no environment coleta.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "ERRO: o Google recusou o login guardado neste computador (ele pode ter "
+                "expirado). O que fazer: rode de novo e, no navegador, entre com a sua conta "
+                "e aceite o acesso ao BigQuery.",
+                file=sys.stderr,
+            )
+        return 1
     except erros_do_google.GoogleAPIError as erro:
+        quem = "a conta de serviço tem o papel BigQuery Job User" if com_chave else \
+            "o seu login tem acesso ao BigQuery"
         print(
             f"ERRO: o BigQuery recusou a consulta ({type(erro).__name__}): "
-            f"{getattr(erro, 'message', erro)} "
-            "O que fazer: confira o --projeto e se o seu login tem acesso ao BigQuery nele.",
+            f"{_sem_email(getattr(erro, 'message', erro))} "
+            f"O que fazer: confira o --projeto e se {quem} nele.",
             file=sys.stderr,
         )
         return 1
