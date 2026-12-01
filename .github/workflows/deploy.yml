@@ -82,7 +82,7 @@ jobs:
 
       - name: Publicar no Pages
         id: publicar
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       - name: Endereço
         env:
