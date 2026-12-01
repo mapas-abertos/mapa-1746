@@ -5,7 +5,7 @@
 # Agregador (issue #7): converte latitude e longitude para a grade em metros (EPSG:31983).
 pyproj==3.8.0
 # Usada pelo pyproj.
-certifi==2026.10.23
+certifi==2026.11.20
 
 # Coleta (issue #15): consulta no BigQuery com o login Google do responsável (OAuth).
 google-cloud-bigquery==3.47.0
