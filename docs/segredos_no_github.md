@@ -43,6 +43,8 @@ chave = os.environ["MINHA_CHAVE_DE_API"]
 
 Este repositório é público: no GitHub Free, repositório público tem ambientes (**environments**), com segredo próprio e regra de qual branch pode usá-lo. Credencial que dá acesso a dados (como a do BigQuery, só leitura) vai num environment restrito à `main`, e não num Secret solto do repositório.
 
+Aqui: a rotina **Coleta dos dados** (`.github/workflows/coleta.yml`, issue #38) usa o environment `coleta`, restrito à `main`, com o segredo `GOOGLE_CHAVE_COLETA` (a chave JSON de uma conta de serviço com o papel BigQuery Job User) e a variável `GOOGLE_PROJETO` (o ID do projeto do Google Cloud). A coleta lê a chave da variável de ambiente e nunca a imprime. Para trocar a chave: gere uma nova no Google Cloud, apague a antiga e troque o segredo em Settings › Environments › coleta.
+
 Os logs do Actions também são públicos. O GitHub esconde o valor dos Secrets no log, mas não o que a ferramenta imprimir a partir deles: nunca imprima segredo, nem dado bruto.
 
 ## A barreira da conferência automática (CI)

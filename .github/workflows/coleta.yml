@@ -1,0 +1,90 @@
+# Coleta dos dados: roda a coleta no BigQuery e cria a versão de dados (issue #38).
+#
+# Roda quando o responsável dispara (Actions > Coleta dos dados > Run workflow) e sozinha,
+# uma vez por semana, na segunda-feira às 03:17 de São Paulo (06:17 em UTC; o horário do
+# agendamento do GitHub é sempre em UTC e pode atrasar alguns minutos).
+#
+# O que esta rotina faz:
+# 1. roda o src/coleta.py com a chave da conta de serviço (segredo GOOGLE_CHAVE_COLETA do
+#    environment "coleta", que só a main usa) no projeto do Google Cloud da variável
+#    GOOGLE_PROJETO. A chave só chega à coleta pela variável de ambiente;
+# 2. monta o coleta.zip com o src/versao_de_dados.py: só o que o site lê, mais a pasta filtros/;
+# 3. cria a versão de dados dados-AAAA-MM-DD (.2, .3... se já houver uma no dia), com o anexo.
+# Se um passo falhar, os seguintes não rodam: nenhuma versão de dados é criada.
+#
+# Não publica o site: a rotina Publicar versão (publicar.yml) continua separada e só roda
+# quando o responsável pedir. A entrega automática (deploy.yml) pega a versão de dados mais
+# recente.
+#
+# Repositório público: o log é público. Ele mostra só o resumo da coleta (os mesmos totais
+# do resumo.txt); nunca a chave, chamado individual ou coordenada. Ver decisoes.md.
+
+name: Coleta dos dados
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+# Uma coleta de cada vez.
+concurrency:
+  group: coleta
+  cancel-in-progress: false
+
+jobs:
+  coleta:
+    name: Coleta
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: coleta
+    permissions:
+      contents: write # criar a versão de dados
+    env:
+      # Fuso usado para o dia da versão de dados e do resumo.
+      TZ: America/Sao_Paulo
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # traz as versões que já existem
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Instalar as bibliotecas das ferramentas
+        run: pip install -q -r requirements.txt
+
+      - name: Rodar a coleta no BigQuery
+        env:
+          GOOGLE_CHAVE_COLETA: ${{ secrets.GOOGLE_CHAVE_COLETA }}
+          GOOGLE_PROJETO: ${{ vars.GOOGLE_PROJETO }}
+        run: |
+          if [ -z "$GOOGLE_CHAVE_COLETA" ]; then
+            echo "::error::Falta o segredo GOOGLE_CHAVE_COLETA no environment coleta. O que fazer: em Settings > Environments > coleta, crie o segredo com a chave (JSON) da conta de serviço."
+            exit 1
+          fi
+          if [ -z "$GOOGLE_PROJETO" ]; then
+            echo "::error::Falta a variável GOOGLE_PROJETO no environment coleta. O que fazer: em Settings > Environments > coleta, crie a variável com o ID do projeto do Google Cloud."
+            exit 1
+          fi
+          # Limite de 30 GB: a simulação de 06/11/2026, com 5 consultas, leu 7,0 GB, e a
+          # issue #31 passou a coleta para 10 consultas. Folga dentro do 1 TB por mês de
+          # consulta grátis do sandbox do BigQuery.
+          python src/coleta.py --projeto "$GOOGLE_PROJETO" --saida saida --limite-gb 30
+
+      - name: Montar o coleta.zip
+        run: python src/versao_de_dados.py zip saida coleta.zip
+
+      - name: Criar a versão de dados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$( { git tag --list; gh release list --limit 1000 --json tagName --jq '.[].tagName'; } \
+            | python src/versao_de_dados.py nome)
+          gh release create "$TAG" coleta.zip --target "$GITHUB_SHA" --title "$TAG" \
+            --notes-file saida/resumo.txt --latest=false
+          echo "Versão de dados criada: $TAG. Para levar ao site, rode a Publicar versão." | tee -a "$GITHUB_STEP_SUMMARY"

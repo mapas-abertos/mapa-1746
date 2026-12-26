@@ -57,8 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          DADOS=$(gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("dados-"))] | sort_by(.createdAt) | last | .tagName')
+          # Pela data de publicação: o createdAt de uma versão é a data do commit marcado, e
+          # duas coletas sobre a mesma main teriam a mesma (issue #38).
+          DADOS=$(gh release list --limit 100 --json tagName,publishedAt,isDraft \
+            --jq '[.[] | select(.isDraft | not) | select(.tagName | startswith("dados-"))] | sort_by(.publishedAt) | last | .tagName')
           if [ -z "$DADOS" ] || [ "$DADOS" = "null" ]; then
             echo "::error::Não há versão de dados (dados-AAAA-MM-DD) com o anexo coleta.zip."
             exit 1

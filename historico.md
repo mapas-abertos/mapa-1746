@@ -4,6 +4,10 @@
 >
 > Cada data é um título `## AAAA-MM-DD`. O CI confere a data e a ordem.
 
+## 2026-11-29
+
+- Issue #38: a coleta passa a rodar no Actions. A rotina nova **Coleta dos dados** (`.github/workflows/coleta.yml`) roda quando o responsável dispara e toda segunda às 03:17 de São Paulo, no environment `coleta` (só a `main`): roda o `src/coleta.py` com a chave da conta de serviço (segredo `GOOGLE_CHAVE_COLETA`) no projeto da variável `GOOGLE_PROJETO`, monta o `coleta.zip` e cria a versão de dados `dados-AAAA-MM-DD` (`.2`, `.3`… no mesmo dia), sem marcá-la como a mais recente das versões do site. Não publica o site. A coleta usa a chave da variável `GOOGLE_CHAVE_COLETA` quando ela está preenchida, sem navegador, e para com uma mensagem que não mostra a chave se ela estiver malformada; sem a variável, o login continua pelo navegador. Ferramenta nova `src/versao_de_dados.py`: o `coleta.zip` leva só as quatro entradas do `montar_site.py` e as fatias da pasta `filtros/` (o `ruas.geojson` fica de fora), e o nome da versão segue o dia em São Paulo. O teste antigo que proibia a palavra `service_account` no código da coleta passou a aceitar a conta de serviço, e continua barrando chave e arquivo de credencial no código. Depois da revisão do gestor: o `deploy.yml` passou a escolher a versão de dados mais recente pela data de publicação (`publishedAt`, sem rascunhos), porque o `createdAt` de uma versão é a data do commit marcado, e duas coletas sobre a mesma `main` empatariam; a rotina roda com `--limite-gb 30`; chave revogada ou login expirado param com mensagem em português, e o erro de permissão do BigQuery não mostra o e-mail da conta. 43 testes novos (13 na coleta e 30 na versão de dados). Credencial do BigQuery criada pelo responsável no environment `coleta`.
+
 ## 2026-11-08
 
 - Issue #31 juntada à `main` (PR #35), depois da revisão do `revisor`, do teste do gestor no site montado com a coleta real e do teste manual do responsável. O sub chat da #31 foi arquivado. Checklist em dia: #31, #26 e #15 marcadas, e a linha da #32 com o número da issue no modelo P3.
